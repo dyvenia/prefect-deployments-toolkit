@@ -52,16 +52,16 @@ class TestGetBaseBranchDeployments:
             result = gmd.get_base_branch_deployments("main", "deployments")
 
         mock_run.assert_called_once_with(
-            ["git", "fetch", "origin", "main"],
+            ["git", "fetch", "--depth=1", "origin", "main"],
             check=True,
             stderr=subprocess.DEVNULL,
         )
         mock_load.assert_called_once_with(
-            "origin/main", "the base branch 'main'", "deployments"
+            "FETCH_HEAD", "the base ref 'main'", "deployments"
         )
         assert result == {"flow-a": DEP_A}
 
-    def test_fetch_failure_is_tolerated_and_load_still_called(self):
+    def test_fetch_failure_is_tolerated_and_falls_back_to_origin_ref(self):
         from prefect_deployments_toolkit import get_modified_deployments as gmd
 
         with (
@@ -76,7 +76,9 @@ class TestGetBaseBranchDeployments:
         ):
             result = gmd.get_base_branch_deployments("main")
 
-        mock_load.assert_called_once()
+        mock_load.assert_called_once_with(
+            "origin/main", "the base ref 'main'", "deployments"
+        )
         assert result == {}
 
     def test_uses_custom_deployments_dir(self):
@@ -91,25 +93,25 @@ class TestGetBaseBranchDeployments:
             gmd.get_base_branch_deployments("rc_3.3.1", "custom/deployments")
 
         mock_load.assert_called_once_with(
-            "origin/rc_3.3.1", "the base branch 'rc_3.3.1'", "custom/deployments"
+            "FETCH_HEAD", "the base ref 'rc_3.3.1'", "custom/deployments"
         )
 
 
 # ---------------------------------------------------------------------------
-# get_pr_branch_deployments
+# get_current_deployments
 # ---------------------------------------------------------------------------
 
 
-class TestGetPrBranchDeployments:
+class TestGetCurrentDeployments:
     def test_calls_get_deployments_from_source_with_local(self):
         from prefect_deployments_toolkit import get_modified_deployments as gmd
 
         with patch.object(
             gmd, "get_deployments_from_source", return_value={"flow-a": DEP_A}
         ) as mock_load:
-            result = gmd.get_pr_branch_deployments("deployments")
+            result = gmd.get_current_deployments("deployments")
 
-        mock_load.assert_called_once_with("local", "the current branch", "deployments")
+        mock_load.assert_called_once_with("local", "the current commit", "deployments")
         assert result == {"flow-a": DEP_A}
 
     def test_default_deployments_dir(self):
@@ -118,9 +120,9 @@ class TestGetPrBranchDeployments:
         with patch.object(
             gmd, "get_deployments_from_source", return_value={}
         ) as mock_load:
-            gmd.get_pr_branch_deployments()
+            gmd.get_current_deployments()
 
-        mock_load.assert_called_once_with("local", "the current branch", "deployments")
+        mock_load.assert_called_once_with("local", "the current commit", "deployments")
 
 
 # ---------------------------------------------------------------------------
@@ -183,33 +185,9 @@ class TestMain:
     gets printed / written to GITHUB_ENV.
     """
 
-    def _run_main(
-        self, argv: list[str], previous: dict, current: dict, env: dict | None = None
-    ):
-        from prefect_deployments_toolkit import get_modified_deployments as gmd
-
-        with (
-            patch.object(sys, "argv", ["prog"] + argv),
-            patch.object(
-                gmd, "get_previous_commit_deployments", return_value=previous
-            ) as mock_prev,
-            patch.object(
-                gmd, "get_base_branch_deployments", return_value=current
-            ) as mock_base,
-            patch.object(
-                gmd, "get_pr_branch_deployments", return_value=current
-            ) as mock_pr,
-            patch.dict(os.environ, env or {}, clear=False),
-        ):
-            try:
-                gmd.main()
-            except SystemExit:
-                pass
-            return mock_prev, mock_base, mock_pr
-
     # --- event routing ---
 
-    def test_push_uses_previous_commit_and_base_branch(self):
+    def test_push_uses_previous_commit_and_current(self):
         from prefect_deployments_toolkit import get_modified_deployments as gmd
 
         with (
@@ -222,16 +200,16 @@ class TestMain:
             patch.object(
                 gmd, "get_base_branch_deployments", return_value={}
             ) as mock_base,
-            patch.object(gmd, "get_pr_branch_deployments", return_value={}) as mock_pr,
+            patch.object(gmd, "get_current_deployments", return_value={}) as mock_curr,
         ):
             with pytest.raises(SystemExit):
                 gmd.main()
 
-        mock_prev.assert_called_once()
-        mock_base.assert_called_once()
-        mock_pr.assert_not_called()
+        mock_prev.assert_called_once_with("deployments")
+        mock_base.assert_not_called()
+        mock_curr.assert_called_once_with("deployments")
 
-    def test_pull_request_target_uses_previous_commit_and_base_branch(self):
+    def test_pull_request_target_uses_previous_commit_and_current(self):
         from prefect_deployments_toolkit import get_modified_deployments as gmd
 
         with (
@@ -246,16 +224,16 @@ class TestMain:
             patch.object(
                 gmd, "get_base_branch_deployments", return_value={}
             ) as mock_base,
-            patch.object(gmd, "get_pr_branch_deployments", return_value={}) as mock_pr,
+            patch.object(gmd, "get_current_deployments", return_value={}) as mock_curr,
         ):
             with pytest.raises(SystemExit):
                 gmd.main()
 
-        mock_prev.assert_called_once()
-        mock_base.assert_called_once()
-        mock_pr.assert_not_called()
+        mock_prev.assert_called_once_with("deployments")
+        mock_base.assert_not_called()
+        mock_curr.assert_called_once_with("deployments")
 
-    def test_pull_request_uses_base_branch_and_pr_branch(self):
+    def test_pull_request_uses_base_branch_and_current(self):
         from prefect_deployments_toolkit import get_modified_deployments as gmd
 
         with (
@@ -270,16 +248,40 @@ class TestMain:
             patch.object(
                 gmd, "get_base_branch_deployments", return_value={}
             ) as mock_base,
-            patch.object(gmd, "get_pr_branch_deployments", return_value={}) as mock_pr,
+            patch.object(gmd, "get_current_deployments", return_value={}) as mock_curr,
         ):
             with pytest.raises(SystemExit):
                 gmd.main()
 
         mock_prev.assert_not_called()
-        mock_base.assert_called_once()
-        mock_pr.assert_called_once()
+        mock_base.assert_called_once_with("main", "deployments")
+        mock_curr.assert_called_once_with("deployments")
 
-    def test_no_modified_by_uses_base_branch_and_pr_branch(self):
+    def test_workflow_dispatch_uses_base_branch_and_current(self):
+        from prefect_deployments_toolkit import get_modified_deployments as gmd
+
+        with (
+            patch.object(
+                sys,
+                "argv",
+                ["prog", "--modified-by", "workflow_dispatch", "--base-ref", "master"],
+            ),
+            patch.object(
+                gmd, "get_previous_commit_deployments", return_value={}
+            ) as mock_prev,
+            patch.object(
+                gmd, "get_base_branch_deployments", return_value={}
+            ) as mock_base,
+            patch.object(gmd, "get_current_deployments", return_value={}) as mock_curr,
+        ):
+            with pytest.raises(SystemExit):
+                gmd.main()
+
+        mock_prev.assert_not_called()
+        mock_base.assert_called_once_with("master", "deployments")
+        mock_curr.assert_called_once_with("deployments")
+
+    def test_no_modified_by_uses_base_branch_and_current(self):
         """Omitting --modified-by (None) is treated as PR path (not commit compare)."""
         from prefect_deployments_toolkit import get_modified_deployments as gmd
 
@@ -288,18 +290,21 @@ class TestMain:
             patch.object(
                 gmd, "get_previous_commit_deployments", return_value={}
             ) as mock_prev,
-            patch.object(gmd, "get_base_branch_deployments", return_value={}),
-            patch.object(gmd, "get_pr_branch_deployments", return_value={}) as mock_pr,
+            patch.object(
+                gmd, "get_base_branch_deployments", return_value={}
+            ) as mock_base,
+            patch.object(gmd, "get_current_deployments", return_value={}) as mock_curr,
         ):
             with pytest.raises(SystemExit):
                 gmd.main()
 
         mock_prev.assert_not_called()
-        mock_pr.assert_called_once()
+        mock_base.assert_called_once_with("main", "deployments")
+        mock_curr.assert_called_once_with("deployments")
 
     # --- change detection ---
 
-    def test_exits_0_when_no_changes(self, capsys):
+    def test_exits_0_when_no_changes(self):
         from prefect_deployments_toolkit import get_modified_deployments as gmd
 
         deps = {"flow-a": DEP_A}
@@ -308,7 +313,7 @@ class TestMain:
                 sys, "argv", ["prog", "--modified-by", "push", "--base-ref", "main"]
             ),
             patch.object(gmd, "get_previous_commit_deployments", return_value=deps),
-            patch.object(gmd, "get_base_branch_deployments", return_value=deps),
+            patch.object(gmd, "get_current_deployments", return_value=deps),
         ):
             with pytest.raises(SystemExit) as exc_info:
                 gmd.main()
@@ -324,13 +329,13 @@ class TestMain:
             ),
             patch.object(gmd, "get_previous_commit_deployments", return_value={}),
             patch.object(
-                gmd, "get_base_branch_deployments", return_value={"flow-a": DEP_A}
+                gmd, "get_current_deployments", return_value={"flow-a": DEP_A}
             ),
         ):
             gmd.main()
 
         output = capsys.readouterr().out.strip()
-        assert "flow-a" in output
+        assert output == "flow-a"
 
     def test_detects_modified_deployment(self, capsys):
         from prefect_deployments_toolkit import get_modified_deployments as gmd
@@ -344,14 +349,14 @@ class TestMain:
             ),
             patch.object(
                 gmd,
-                "get_base_branch_deployments",
+                "get_current_deployments",
                 return_value={"flow-a": DEP_A_MODIFIED},
             ),
         ):
             gmd.main()
 
         output = capsys.readouterr().out.strip()
-        assert "flow-a" in output
+        assert output == "flow-a"
 
     def test_detects_removed_deployment(self, capsys):
         from prefect_deployments_toolkit import get_modified_deployments as gmd
@@ -363,12 +368,12 @@ class TestMain:
             patch.object(
                 gmd, "get_previous_commit_deployments", return_value={"flow-a": DEP_A}
             ),
-            patch.object(gmd, "get_base_branch_deployments", return_value={}),
+            patch.object(gmd, "get_current_deployments", return_value={}),
         ):
             gmd.main()
 
         output = capsys.readouterr().out.strip()
-        assert "flow-a" in output
+        assert output == "flow-a"
 
     def test_output_is_comma_separated(self, capsys):
         from prefect_deployments_toolkit import get_modified_deployments as gmd
@@ -380,7 +385,7 @@ class TestMain:
             patch.object(gmd, "get_previous_commit_deployments", return_value={}),
             patch.object(
                 gmd,
-                "get_base_branch_deployments",
+                "get_current_deployments",
                 return_value={"flow-a": DEP_A, "flow-b": DEP_B},
             ),
         ):
@@ -404,7 +409,7 @@ class TestMain:
             ),
             patch.object(gmd, "get_previous_commit_deployments", return_value={}),
             patch.object(
-                gmd, "get_base_branch_deployments", return_value={"flow-a": DEP_A}
+                gmd, "get_current_deployments", return_value={"flow-a": DEP_A}
             ),
             patch.dict(os.environ, {"GITHUB_ACTION": "1", "GITHUB_ENV": str(env_file)}),
         ):
@@ -429,7 +434,7 @@ class TestMain:
                 gmd, "get_previous_commit_deployments", return_value={"flow-a": DEP_A}
             ),
             patch.object(
-                gmd, "get_base_branch_deployments", return_value={"flow-b": DEP_B}
+                gmd, "get_current_deployments", return_value={"flow-b": DEP_B}
             ),
             patch.dict(os.environ, {"GITHUB_ACTION": "1", "GITHUB_ENV": str(env_file)}),
         ):
@@ -456,7 +461,7 @@ class TestMain:
             ),
             patch.object(gmd, "get_previous_commit_deployments", return_value={}),
             patch.object(
-                gmd, "get_base_branch_deployments", return_value={"flow-a": DEP_A}
+                gmd, "get_current_deployments", return_value={"flow-a": DEP_A}
             ),
             patch.dict(os.environ, clean_env, clear=True),
         ):
@@ -464,7 +469,7 @@ class TestMain:
 
         assert env_file.read_text() == ""
 
-    def test_uses_custom_deployments_dir_arg(self):
+    def test_uses_custom_deployments_dir_arg_on_commit_compare(self):
         from prefect_deployments_toolkit import get_modified_deployments as gmd
 
         with (
@@ -475,8 +480,6 @@ class TestMain:
                     "prog",
                     "--modified-by",
                     "push",
-                    "--base-ref",
-                    "main",
                     "--deployments-dir",
                     "custom/dir",
                 ],
@@ -484,12 +487,38 @@ class TestMain:
             patch.object(
                 gmd, "get_previous_commit_deployments", return_value={}
             ) as mock_prev,
-            patch.object(
-                gmd, "get_base_branch_deployments", return_value={}
-            ) as mock_base,
+            patch.object(gmd, "get_current_deployments", return_value={}) as mock_curr,
         ):
             with pytest.raises(SystemExit):
                 gmd.main()
 
         mock_prev.assert_called_once_with("custom/dir")
+        mock_curr.assert_called_once_with("custom/dir")
+
+    def test_uses_custom_deployments_dir_arg_on_branch_compare(self):
+        from prefect_deployments_toolkit import get_modified_deployments as gmd
+
+        with (
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "prog",
+                    "--modified-by",
+                    "pull_request",
+                    "--base-ref",
+                    "main",
+                    "--deployments-dir",
+                    "custom/dir",
+                ],
+            ),
+            patch.object(
+                gmd, "get_base_branch_deployments", return_value={}
+            ) as mock_base,
+            patch.object(gmd, "get_current_deployments", return_value={}) as mock_curr,
+        ):
+            with pytest.raises(SystemExit):
+                gmd.main()
+
         mock_base.assert_called_once_with("main", "custom/dir")
+        mock_curr.assert_called_once_with("custom/dir")
