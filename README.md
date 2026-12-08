@@ -9,8 +9,8 @@ Built for teams running many Prefect flows out of a monorepo, where each deploym
 
 ## Features
 
-- **Change detection** — diff deployments between two git refs (a merge request source vs. target branch, or `HEAD~1` vs. `HEAD` after a merge) and get back exactly which deployments were added, modified, or removed.
-- **Unified push / pull-request logic** — one code path handles both `pull_request` (compare local files against a fetched base branch) and `push`/`pull_request_target` (compare `HEAD~1` against `HEAD`) event styles.
+- **Change detection** — diff deployments between a base branch or commit SHA and your local checkout (during an MR/PR or manual run), or between `HEAD~1` and the checked-out commit after a merge, and get back exactly which deployments were added, modified, or removed.
+- **Unified push / pull-request logic** — one code path handles both `pull_request` / `workflow_dispatch` (compare local checked-out files against a shallow-fetched base branch or commit SHA) and `push` / `pull_request_target` (compare `HEAD~1` against the local checked-out commit without remote fetches, avoiding moving-branch race conditions).
 - **Dual deploy backends** — apply deployments using the `prefect` CLI as a subprocess, or bypass it entirely with direct REST API calls for faster, more controllable deploys. Both backends work against Prefect Cloud and self-hosted/OSS Prefect servers.
 - **Environment overrides** — optional deployment name prefixing (`--deployment-name-prefix`), work pool substitution (`--work-pool`), custom container images (`--custom-image`), and schedule enable/pause control (`--enable-schedule`).
 - **Flow-scoped parameter overrides** — override parameters for deployments using a specific entrypoint function with repeatable `--param FUNCTION:PARAMETER=VALUE` arguments.
@@ -34,17 +34,23 @@ Requires Python >= 3.9.
 
 ```bash
 python -m prefect_deployments_toolkit.get_modified_deployments \
-  --modified-by push \
+  --modified-by pull_request \
   --base-ref main \
   --deployments-dir deployments
 ```
 
 Prints a comma-separated list of changed deployment names to stdout, and (if running inside GitHub Actions) writes `DEPLOYMENT_NAMES`, `NEW_OR_MODIFIED_DEPLOYMENT_NAMES`, and `REMOVED_DEPLOYMENT_NAMES` to `GITHUB_ENV`.
 
-`--modified-by` accepts:
+| Argument            | Required | Default       | Description                                                                                                    |
+| ------------------- | -------- | ------------- | -------------------------------------------------------------------------------------------------------------- |
+| `--modified-by`     | No       | —             | CI event type: `pull_request`, `workflow_dispatch`, `push`, or `pull_request_target`.                          |
+| `--base-ref`        | No       | `main`        | Base branch name or commit SHA (used when `--modified-by` is `pull_request`, `workflow_dispatch`, or omitted). |
+| `--deployments-dir` | No       | `deployments` | Directory containing deployment definitions and `prefect_base.yaml`.                                           |
 
-- `pull_request` — compares your local working tree against the fetched base branch (use during an open MR/PR).
-- `push` or `pull_request_target` — compares `HEAD~1` against `HEAD` (use after a merge to a protected branch).
+`--modified-by` controls the comparison mode:
+
+- `pull_request` or `workflow_dispatch` (or omitted) — shallow-fetches `--base-ref` (`--depth=1` via `FETCH_HEAD`, falling back to `origin/<base-ref>`) and compares it against your local checked-out working tree. Accepts both branch names (e.g. `main`, `master`, `rc_3.3.1`) and raw commit SHAs (e.g. `github.event.before` for push-scoped PR diffs).
+- `push` or `pull_request_target` — compares `HEAD~1` against your local checked-out working tree without fetching from `origin` (requires git checkout depth >= 2; `--base-ref` is ignored).
 
 ### 2. Apply deployments
 
