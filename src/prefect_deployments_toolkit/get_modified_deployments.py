@@ -15,33 +15,39 @@ def get_base_branch_deployments(
     base_branch: str,
     deployments_dir: str = "deployments",
 ) -> dict[str, dict]:
-    """Get all deployments defined in the base branch."""
+    """Get all deployments defined in the base branch or commit SHA."""
+    source = f"origin/{base_branch}"
     try:
         subprocess.run(
-            ["git", "fetch", "origin", base_branch],  # noqa: S607
+            ["git", "fetch", "--depth=1", "origin", base_branch],  # noqa: S607
             check=True,
             stderr=subprocess.DEVNULL,
         )
+        source = "FETCH_HEAD"
     except subprocess.CalledProcessError:
-        logger.warning("Failed to fetch base branch '%s'", base_branch)
+        logger.warning(
+            "Failed to fetch base ref '%s', falling back to '%s'",
+            base_branch,
+            source,
+        )
     return get_deployments_from_source(
-        f"origin/{base_branch}",
-        f"the base branch '{base_branch}'",
+        source,
+        f"the base ref '{base_branch}'",
         deployments_dir,
     )
 
 
-def get_pr_branch_deployments(deployments_dir: str = "deployments") -> dict[str, dict]:
-    """Get all deployments defined in the current branch (local filesystem)."""
-    return get_deployments_from_source("local", "the current branch", deployments_dir)
+def get_current_deployments(deployments_dir: str = "deployments") -> dict[str, dict]:
+    """Get all deployments defined in the checked-out commit (local filesystem)."""
+    return get_deployments_from_source("local", "the current commit", deployments_dir)
 
 
 def get_previous_commit_deployments(
     deployments_dir: str = "deployments",
 ) -> dict[str, dict]:
-    """Get all deployments defined in the previous commit (HEAD~1)."""
+    """Get all deployments defined in the first parent commit (HEAD~1)."""
     result = subprocess.run(
-        ["git", "rev-parse", "--verify", "HEAD~1"],
+        ["git", "rev-parse", "--verify", "HEAD~1"],  # noqa: S607
         capture_output=True,
     )
     if result.returncode != 0:
@@ -58,13 +64,14 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--modified-by",
-        choices=["pull_request_target", "pull_request", "push"],
+        choices=["pull_request_target", "pull_request", "push", "workflow_dispatch"],
         help="GitHub Actions event type driving this run.",
     )
     parser.add_argument(
         "--base-ref",
-        required=True,
-        help="Base branch name (e.g. master, main, rc_3.3.1).",
+        required=False,
+        default="main",
+        help="Base branch name or commit SHA (used when modified-by is pull_request or workflow_dispatch).",
     )
     parser.add_argument(
         "--deployments-dir",
@@ -80,11 +87,7 @@ def main() -> None:
         if is_commit_compare
         else get_base_branch_deployments(args.base_ref, args.deployments_dir)
     )
-    current = (
-        get_base_branch_deployments(args.base_ref, args.deployments_dir)
-        if is_commit_compare
-        else get_pr_branch_deployments(args.deployments_dir)
-    )
+    current = get_current_deployments(args.deployments_dir)
 
     new_or_modified = [
         name
