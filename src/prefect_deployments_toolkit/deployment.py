@@ -34,6 +34,7 @@ class DeploymentContext:
     key_value_tags: bool = False
     deployment_name_prefix: str = ""
     parameter_overrides: tuple[tuple[str, str, str], ...] = ()
+    pull_flow_code: bool = False
 
     @property
     def is_non_default_branch(self) -> bool:
@@ -253,7 +254,9 @@ def apply_single_deployment(deployment_name: str, ctx: DeploymentContext) -> Non
 
         yaml_utils.validate_schedule(merged_file, full_name)
 
-        if ctx.is_non_default_branch:
+        if ctx.pull_flow_code:
+            yaml_utils.enable_git_pull(merged_file, ctx.reference)
+        elif ctx.is_non_default_branch:
             yaml_utils.set_git_clone_branch(merged_file, ctx.reference)
 
         if ctx.enable_schedule and yaml_utils.has_schedules(merged_file, full_name):

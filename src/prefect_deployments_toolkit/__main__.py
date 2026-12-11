@@ -147,7 +147,20 @@ def _parse_args() -> argparse.Namespace:
             "entrypoint function: FLOW:PARAMETER=VALUE. Can be repeated."
         ),
     )
-    return parser.parse_args()
+    parser.add_argument(
+        "--pull-flow-code",
+        action="store_true",
+        help=(
+            "Activate definitions.git_pull and set clone-step.branch "
+            "from --reference. Without this flag, preserve pull from YAML."
+        ),
+    )
+
+    args = parser.parse_args()
+    if args.pull_flow_code and not args.reference.strip():
+        parser.error("--pull-flow-code requires a non-empty --reference")
+
+    return args
 
 
 def _apply_deployment(
@@ -205,6 +218,7 @@ def main() -> None:
         add_path_tags=args.add_path_tags == "true",
         key_value_tags=args.key_value_tags == "true",
         parameter_overrides=tuple(args.param),
+        pull_flow_code=args.pull_flow_code,
     )
 
     total = len(names)

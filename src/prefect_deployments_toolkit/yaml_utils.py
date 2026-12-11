@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+from copy import deepcopy
 from pathlib import Path
 
 import yaml
@@ -231,3 +232,72 @@ def apply_parameter_overrides(
         return
 
     raise KeyError(f"Deployment {deployment_name!r} not found")
+
+
+def enable_git_pull(merged_file: Path, branch: str) -> None:
+    """Activate the Git flow template and preserve existing pull steps."""
+    if not branch.strip():
+        raise ValueError("--pull-flow-code requires a non-empty --reference")
+
+    content = yaml.safe_load(merged_file.read_text())
+
+    definitions = content.get("definitions") or {}
+    template = definitions.get("git_pull")
+
+    if not isinstance(template, list) or not template:
+        raise ValueError(
+            "--pull-flow-code requires a non-empty definitions.git_pull list"
+        )
+
+    steps = deepcopy(template)
+
+    if any(not isinstance(step, dict) for step in steps):
+        raise ValueError("Each definitions.git_pull step must be a mapping")
+
+    clone_key = "prefect.deployments.steps.git_clone"
+
+    matching_clones = [
+        step[clone_key]
+        for step in steps
+        if isinstance(step.get(clone_key), dict)
+        and step[clone_key].get("id") == "clone-step"
+    ]
+
+    if len(matching_clones) != 1:
+        raise ValueError(
+            "definitions.git_pull must contain exactly one "
+            "git_clone step with id: clone-step"
+        )
+
+    # Add branch even when it is absent from the YAML template.
+    matching_clones[0]["branch"] = branch
+
+    existing_steps = content.get("pull")
+    if existing_steps is None:
+        existing_steps = []
+
+    if not isinstance(existing_steps, list):
+        raise ValueError("pull must be a list")
+
+    # Prevent an ambiguous reference to an existing flow clone.
+    for step in existing_steps:
+        if not isinstance(step, dict):
+            raise ValueError("Each pull step must be a mapping")
+
+        for options in step.values():
+            if isinstance(options, dict) and options.get("id") == "clone-step":
+                raise ValueError(
+                    "pull already contains id: clone-step; "
+                    "move the flow clone into definitions.git_pull"
+                )
+
+    # Keep additional preparation, including dbt retrieval.
+    content["pull"] = [*steps, *existing_steps]
+
+    merged_file.write_text(
+        yaml.safe_dump(
+            content,
+            sort_keys=False,
+            allow_unicode=True,
+        )
+    )
