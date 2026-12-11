@@ -475,3 +475,61 @@ class TestApplyParameterOverrides:
             "dbt_repo_branch": "main",
             "dbt_selects": {"run": "intermediate"},
         }
+
+
+class TestEnableGitPull:
+    def test_activates_template_and_preserves_existing_steps(self, tmp_path):
+        from prefect_deployments_toolkit.yaml_utils import enable_git_pull
+
+        clone_key = "prefect.deployments.steps.git_clone"
+        content = yaml.safe_load(MERGED_YAML)
+
+        template = content["pull"]
+        template[0][clone_key]["id"] = "clone-step"
+        template.append(
+            {
+                "prefect.deployments.steps.run_shell_script": {
+                    "directory": "{{ clone-step.directory }}",
+                    "script": "uv pip install --no-deps .",
+                }
+            }
+        )
+
+        dbt_step = {clone_key: {"id": "dbt-clone", "branch": "dbt-release"}}
+        content["definitions"] = {"git_pull": template}
+        content["pull"] = [dbt_step]
+
+        merged = write_tmp(tmp_path, "merged.yaml", yaml.safe_dump(content))
+
+        enable_git_pull(merged, "feature-flow")
+        parsed = yaml.safe_load(merged.read_text())
+
+        assert parsed["pull"][0][clone_key]["branch"] == "feature-flow"
+        assert (
+            parsed["pull"][0][clone_key]["access_token"]
+            == (template[0][clone_key]["access_token"])
+        )
+        assert parsed["pull"][1] == template[1]
+        assert parsed["pull"][2:] == [dbt_step]
+        assert parsed["definitions"]["git_pull"] == template
+        assert parsed["deployments"] == content["deployments"]
+
+    @pytest.mark.parametrize(
+        "content, branch, message",
+        [
+            ("pull: []", "feature-flow", "definitions.git_pull"),
+            ("definitions: {git_pull: [{}]}", "feature-flow", "clone-step"),
+            ("pull: []", " ", "non-empty --reference"),
+        ],
+    )
+    def test_invalid_configuration_does_not_modify_file(
+        self, tmp_path, content, branch, message
+    ):
+        from prefect_deployments_toolkit.yaml_utils import enable_git_pull
+
+        merged = write_tmp(tmp_path, "merged.yaml", content)
+
+        with pytest.raises(ValueError, match=message):
+            enable_git_pull(merged, branch)
+
+        assert merged.read_text() == content
