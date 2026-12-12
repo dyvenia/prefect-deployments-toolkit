@@ -13,7 +13,7 @@ Built for teams running many Prefect flows out of a monorepo, where each deploym
 - **Unified push / pull-request logic** — one code path handles both `pull_request` / `workflow_dispatch` (compare local checked-out files against a shallow-fetched base branch or commit SHA) and `push` / `pull_request_target` (compare `HEAD~1` against the local checked-out commit without remote fetches, avoiding moving-branch race conditions).
 - **Dual deploy backends** — apply deployments using the `prefect` CLI as a subprocess, or bypass it entirely with direct REST API calls for faster, more controllable deploys. Both backends work against Prefect Cloud and self-hosted/OSS Prefect servers.
 - **Environment overrides** — optional deployment name prefixing (`--deployment-name-prefix`), work pool substitution (`--work-pool`), custom container images (`--custom-image`), and schedule enable/pause control (`--enable-schedule`).
-- **Flow-scoped parameter overrides** — override parameters for deployments using a specific entrypoint function with repeatable `--param FUNCTION:PARAMETER=VALUE` arguments.
+- **Flow- and wildcard-scoped parameter overrides** — override parameters for deployments using a specific entrypoint function (`FUNCTION:PARAMETER=VALUE`) or across any deployment that already defines a given parameter (`*:PARAMETER=VALUE`) via repeatable `--param` arguments.
 - **Branch configuration** — configure the Git reference (`--reference`), repository name (`--repo-name`), and optional dbt models directory (`--models-dir`) used for branch-specific job variable paths.
 - **Deployment selection** — select deployments by name (`--deployment-names`) and configure the deployment definitions directory (`--deployments-dir`).
 - **Configurable tags** — set the environment tag (`--tag`), append work queue names (`--add-work-queue-tag`) and directory components (`--add-path-tags`), and optionally format generated tags as key-value pairs (`--key-value-tags`).
@@ -72,7 +72,8 @@ python -m prefect_deployments_toolkit \
   --add-work-queue-tag true \
   --add-path-tags true \
   --key-value-tags true \
-  --param "transform_and_catalog:dbt_repo_branch=feature-branch-1"
+  --param "transform_and_catalog:dbt_repo_branch=feature-branch-1" \
+  --param "*:artifact_store_path=s3://my-bucket/dbt/prs/123"
 ```
 
 | Argument                            | Required | Default       | Description                                                                                                                           |
@@ -93,11 +94,16 @@ python -m prefect_deployments_toolkit \
 | `--add-work-queue-tag`              | No       | `false`       | Append the configured work queue name to deployment tags.                                                                             |
 | `--add-path-tags`                   | No       | `false`       | Append deployment directory components relative to `--deployments-dir` as tags.                                                       |
 | `--key-value-tags`                  | No       | `false`       | Format generated tags as `env=...`, `ref=...`, `queue=...`, and `path=...`. YAML-defined tags remain unchanged.                       |
-| `--param`                           | No       | No overrides  | Repeatable parameter override in `FUNCTION:PARAMETER=VALUE` format. Values are strings.                                               |
+| `--param`                           | No       | No overrides  | Repeatable parameter override in `FUNCTION:PARAMETER=VALUE` or `*:PARAMETER=VALUE` format. Values are strings.                        |
 
 `--deployment-name-prefix` is optional. Pass a value such as `dev--` to prefix every deployment name. `--work-pool` overrides the work pool set in YAML for any tag.
 
-`--param` matches the function name after `:` in `entrypoint`, not the deployment name. Only selected deployments using that function receive the override; other parameters and source YAML files remain unchanged. Repeat the argument to override multiple parameters. For duplicate function/parameter pairs, the last value wins.
+`--param` supports two selector modes:
+
+- `FUNCTION:PARAMETER=VALUE` matches the function name after `:` in `entrypoint` (not the deployment name) and sets or overrides `PARAMETER` on selected deployments using that function.
+- `*:PARAMETER=VALUE` overrides `PARAMETER` across selected deployments **only if `PARAMETER` is already present** in that deployment's `parameters` block; deployments that do not define `PARAMETER` are left untouched.
+
+Source YAML files remain unchanged. Repeat `--param` to override multiple parameters. Function-specific overrides always take precedence over wildcard (`*`) overrides, and for duplicate selector/parameter pairs, the last value wins.
 
 Parameter overrides work with both backends. Environment and trigger restrictions, such as applying overrides only for DEV PRs or manual runs, must be configured in the calling workflow.
 
