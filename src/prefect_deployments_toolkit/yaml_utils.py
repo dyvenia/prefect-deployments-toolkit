@@ -190,7 +190,7 @@ def apply_parameter_overrides(
     deployment_name: str,
     overrides: tuple[tuple[str, str, str], ...],
 ) -> None:
-    """Override parameters only for the selected deployment and function."""
+    """Override parameters for the selected deployment by entrypoint function or '*' wildcard."""
     if not overrides:
         return
 
@@ -201,20 +201,25 @@ def apply_parameter_overrides(
             continue
 
         function_name = deployment.get("entrypoint", "").rpartition(":")[2]
-
-        matching = {
-            key: value
-            for selector, key, value in overrides
-            if selector == function_name
-        }
-
-        if not matching:
-            return
-
         parameters = deployment.get("parameters") or {}
 
         if not isinstance(parameters, dict):
             raise ValueError(f"Invalid parameters for {deployment_name}")
+
+        wildcard_matches = {
+            key: value
+            for selector, key, value in overrides
+            if selector == "*" and key in parameters
+        }
+        flow_matches = {
+            key: value
+            for selector, key, value in overrides
+            if selector == function_name
+        }
+        matching = {**wildcard_matches, **flow_matches}
+
+        if not matching:
+            return
 
         deployment["parameters"] = {
             **parameters,
