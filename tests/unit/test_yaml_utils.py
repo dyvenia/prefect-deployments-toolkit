@@ -475,3 +475,124 @@ class TestApplyParameterOverrides:
             "dbt_repo_branch": "main",
             "dbt_selects": {"run": "intermediate"},
         }
+
+    def test_wildcard_overrides_only_when_parameter_already_exists(self, tmp_path):
+        from prefect_deployments_toolkit.yaml_utils import (
+            apply_parameter_overrides,
+        )
+
+        content = textwrap.dedent("""\
+            deployments:
+              - name: sap_extract
+                entrypoint: flows/sap.py:sap_to_redshift_spectrum
+                parameters:
+                  artifact_store_path: s3://bucket/dbt
+                  track_state: true
+              - name: fs_landing
+                entrypoint: flows/fs.py:fs_to_s3
+                parameters:
+                  source_dir: /incoming
+              - name: cleanup_util
+                entrypoint: flows/utils.py:node_status_removal
+        """)
+        merged = write_tmp(tmp_path, "merged.yaml", content)
+        overrides = (("*", "artifact_store_path", "s3://bucket/dbt/prs/123"),)
+
+        apply_parameter_overrides(merged, "sap_extract", overrides)
+        apply_parameter_overrides(merged, "fs_landing", overrides)
+        apply_parameter_overrides(merged, "cleanup_util", overrides)
+
+        deployments = yaml.safe_load(merged.read_text())["deployments"]
+        assert deployments[0]["parameters"] == {
+            "artifact_store_path": "s3://bucket/dbt/prs/123",
+            "track_state": True,
+        }
+        assert deployments[1]["parameters"] == {
+            "source_dir": "/incoming",
+        }
+        assert "parameters" not in deployments[2]
+
+    def test_flow_override_takes_precedence_over_wildcard_regardless_of_order(
+        self, tmp_path
+    ):
+        from prefect_deployments_toolkit.yaml_utils import (
+            apply_parameter_overrides,
+        )
+
+        content = textwrap.dedent("""\
+            deployments:
+              - name: dbt_core
+                entrypoint: flows/dbt.py:transform_and_catalog
+                parameters:
+                  artifact_store_path: s3://bucket/dbt
+                  dbt_repo_branch: main
+        """)
+        merged = write_tmp(tmp_path, "merged.yaml", content)
+        # Wildcard comes AFTER flow-specific override, flow-specific must still win
+        overrides = (
+            ("transform_and_catalog", "artifact_store_path", "s3://bucket/custom"),
+            ("*", "artifact_store_path", "s3://bucket/dbt/prs/123"),
+            ("transform_and_catalog", "dbt_repo_branch", "feature/pr-123"),
+        )
+
+        apply_parameter_overrides(merged, "dbt_core", overrides)
+
+        deployments = yaml.safe_load(merged.read_text())["deployments"]
+        assert deployments[0]["parameters"] == {
+            "artifact_store_path": "s3://bucket/custom",
+            "dbt_repo_branch": "feature/pr-123",
+        }
+
+    def test_last_value_wins_for_duplicate_selector_and_key(self, tmp_path):
+        from prefect_deployments_toolkit.yaml_utils import (
+            apply_parameter_overrides,
+        )
+
+        content = textwrap.dedent("""\
+            deployments:
+              - name: dbt_core
+                entrypoint: flows/dbt.py:transform_and_catalog
+                parameters:
+                  artifact_store_path: s3://bucket/dbt
+        """)
+        merged = write_tmp(tmp_path, "merged.yaml", content)
+        overrides = (
+            ("*", "artifact_store_path", "s3://bucket/dbt/prs/100"),
+            ("*", "artifact_store_path", "s3://bucket/dbt/prs/200"),
+        )
+
+        apply_parameter_overrides(merged, "dbt_core", overrides)
+
+        deployments = yaml.safe_load(merged.read_text())["deployments"]
+        assert deployments[0]["parameters"] == {
+            "artifact_store_path": "s3://bucket/dbt/prs/200",
+        }
+
+    def test_raises_key_error_when_deployment_not_found(self, tmp_path):
+        from prefect_deployments_toolkit.yaml_utils import (
+            apply_parameter_overrides,
+        )
+
+        merged = write_tmp(tmp_path, "merged.yaml", DEPLOYMENT_YAML)
+        overrides = (("*", "artifact_store_path", "s3://bucket/dbt/prs/123"),)
+
+        with pytest.raises(KeyError, match="missing-dep"):
+            apply_parameter_overrides(merged, "missing-dep", overrides)
+
+    def test_raises_value_error_when_parameters_is_not_dict(self, tmp_path):
+        from prefect_deployments_toolkit.yaml_utils import (
+            apply_parameter_overrides,
+        )
+
+        content = textwrap.dedent("""\
+            deployments:
+              - name: broken_params
+                entrypoint: flows/dbt.py:transform_and_catalog
+                parameters:
+                  - not_a_dict
+        """)
+        merged = write_tmp(tmp_path, "merged.yaml", content)
+        overrides = (("*", "artifact_store_path", "s3://bucket/dbt/prs/123"),)
+
+        with pytest.raises(ValueError, match="Invalid parameters for broken_params"):
+            apply_parameter_overrides(merged, "broken_params", overrides)
