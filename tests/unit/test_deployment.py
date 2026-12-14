@@ -1053,3 +1053,21 @@ class TestApplySingleDeployment:
         mocks[target].assert_called_once_with(
             merged_file, f"{prefix}my-flow", overrides
         )
+
+    @pytest.mark.parametrize("reference", ["main", "feature-x"])
+    @pytest.mark.parametrize("backend", ["cli", "rest"])
+    def test_pull_flow_code_activates_template_only(self, reference, backend):
+        ctx = _make_ctx(reference=reference, backend=backend, pull_flow_code=True)
+        patches = self._default_patches()
+
+        new_target = f"{MOD}.yaml_utils.enable_git_pull"
+        old_target = f"{MOD}.yaml_utils.set_git_clone_branch"
+        patches[new_target] = None
+        patches[old_target] = None
+
+        client, mocks = self._apply(ctx, patches)
+
+        mocks[new_target].assert_called_once_with(
+            client.deploy.call_args.args[3], reference
+        )
+        mocks[old_target].assert_not_called()

@@ -596,3 +596,65 @@ class TestApplyParameterOverrides:
 
         with pytest.raises(ValueError, match="Invalid parameters for broken_params"):
             apply_parameter_overrides(merged, "broken_params", overrides)
+
+
+class TestEnableGitPull:
+    def test_activates_template_and_preserves_existing_steps(self, tmp_path):
+        from prefect_deployments_toolkit.yaml_utils import enable_git_pull
+
+        clone_key = "prefect.deployments.steps.git_clone"
+        content = yaml.safe_load(MERGED_YAML)
+
+        template = content["pull"]
+        template[0][clone_key]["id"] = "clone-step"
+        template.append(
+            {
+                "prefect.deployments.steps.run_shell_script": {
+                    "directory": "{{ clone-step.directory }}",
+                    "script": "uv pip install --no-deps .",
+                }
+            }
+        )
+
+        dbt_step = {clone_key: {"id": "dbt-clone", "branch": "dbt-release"}}
+        content["definitions"] = {"git_pull": template}
+        content["pull"] = [dbt_step]
+
+        merged = write_tmp(tmp_path, "merged.yaml", yaml.safe_dump(content))
+
+        enable_git_pull(merged, "feature-flow")
+        parsed = yaml.safe_load(merged.read_text())
+
+        # Existing steps run before the activated Git template.
+        assert len(parsed["pull"]) == 3
+        assert parsed["pull"][0] == dbt_step
+        assert parsed["pull"][1][clone_key]["branch"] == "feature-flow"
+        assert (
+            parsed["pull"][1][clone_key]["access_token"]
+            == template[0][clone_key]["access_token"]
+        )
+        assert parsed["pull"][2] == template[1]
+
+        # The template and deployment configuration remain unchanged.
+        assert parsed["definitions"]["git_pull"] == template
+        assert parsed["deployments"] == content["deployments"]
+
+    @pytest.mark.parametrize(
+        "content, branch, message",
+        [
+            ("pull: []", "feature-flow", "definitions.git_pull"),
+            ("definitions: {git_pull: [{}]}", "feature-flow", "clone-step"),
+            ("pull: []", " ", "non-empty --reference"),
+        ],
+    )
+    def test_invalid_configuration_does_not_modify_file(
+        self, tmp_path, content, branch, message
+    ):
+        from prefect_deployments_toolkit.yaml_utils import enable_git_pull
+
+        merged = write_tmp(tmp_path, "merged.yaml", content)
+
+        with pytest.raises(ValueError, match=message):
+            enable_git_pull(merged, branch)
+
+        assert merged.read_text() == content
