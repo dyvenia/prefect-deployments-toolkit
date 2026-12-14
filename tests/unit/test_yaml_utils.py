@@ -625,13 +625,17 @@ class TestEnableGitPull:
         enable_git_pull(merged, "feature-flow")
         parsed = yaml.safe_load(merged.read_text())
 
-        assert parsed["pull"][0][clone_key]["branch"] == "feature-flow"
+        # Existing steps run before the activated Git template.
+        assert len(parsed["pull"]) == 3
+        assert parsed["pull"][0] == dbt_step
+        assert parsed["pull"][1][clone_key]["branch"] == "feature-flow"
         assert (
-            parsed["pull"][0][clone_key]["access_token"]
-            == (template[0][clone_key]["access_token"])
+            parsed["pull"][1][clone_key]["access_token"]
+            == template[0][clone_key]["access_token"]
         )
-        assert parsed["pull"][1] == template[1]
-        assert parsed["pull"][2:] == [dbt_step]
+        assert parsed["pull"][2] == template[1]
+
+        # The template and deployment configuration remain unchanged.
         assert parsed["definitions"]["git_pull"] == template
         assert parsed["deployments"] == content["deployments"]
 
