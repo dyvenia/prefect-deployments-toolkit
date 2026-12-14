@@ -297,7 +297,7 @@ def enable_git_pull(merged_file: Path, branch: str) -> None:
                 )
 
     # Keep additional preparation, including dbt retrieval.
-    content["pull"] = [*steps, *existing_steps]
+    content["pull"] = [*existing_steps, *steps]
 
     merged_file.write_text(
         yaml.safe_dump(
